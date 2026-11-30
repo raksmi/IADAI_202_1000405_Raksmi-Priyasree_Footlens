@@ -1,118 +1,96 @@
-        ("Avg team drop", f"{p['Team Performance Drop'].mean():.2f}" if p["Team Performance Drop"].notna().any() else "n/a", "Goal difference"),
-        ("Rating change", f"{p['Rating Change'].mean():+.2f}" if p["Rating Change"].notna().any() else "n/a", "After minus before"),
-    ])
-    st.dataframe(p[["Name", "Team Name", "Position", "Age", "Season", "Injury", "Date of Injury", "Date of return",
-                    "Injury Duration", "Team Performance Drop", "Rating Change"]],
-                 use_container_width=True, hide_index=True)
+import warnings
+warnings.filterwarnings("ignore")
 
-    st.subheader("Compare two clubs")
-    clubs = sorted(df["Team Name"].dropna().astype(str).unique())
-    a, b = st.columns(2)
-    with a:
-        ca = st.selectbox("Club A", clubs, key="tool_ca")
-    with b:
-        cb = st.selectbox("Club B", clubs, index=min(1, len(clubs) - 1), key="tool_cb")
-    comp = []
-    for c in [ca, cb]:
-        q = df[df["Team Name"] == c]
-        comp.append({"Club": c, "Injuries": len(q), "Avg duration": q["Injury Duration"].mean(),
-                     "Avg drop": q["Team Performance Drop"].mean(), "Absence win %": win_prob(q, "missed_match")})
-    st.dataframe(pd.DataFrame(comp).style.format({"Avg duration": "{:.1f}", "Avg drop": "{:.2f}", "Absence win %": "{:.1%}"}),
-                 use_container_width=True, hide_index=True)
+import functools
+from pathlib import Path
 
-    st.subheader("Predict the team impact of an injury")
-    st.info("Based on past patterns in this dataset. It isn't a medical forecast or a guarantee about future matches.")
-    m = train_model(df)
-    if m is None:
-        st.info("Not enough valid records to train the prediction model.")
-        return
-    metric_row([("Test MAE", f"{m['mae']:.2f}", "Mean absolute error in goal-difference units; lower is better"),
-                ("Test R²", f"{m['r2']:.2f}", "Held-out test score; can be negative if predictions are poor"),
-                ("Training rows", f"{m['n_train']:,}", "80% of eligible records")])
-    if m["r2"] < 0:
-        st.warning("The current test score is below a simple mean baseline. Treat individual predictions as exploratory, not reliable forecasts.")
-    elif m["r2"] < 0.3:
-        st.warning("The model has limited predictive power on the held-out data. Use the result cautiously.")
-    else:
-        st.caption("The model shows some predictive signal on the held-out split, but results are estimates from historical records—not certainty about future matches.")
-    left, right = st.columns(2, gap="large")
-    with left:
-        pa = st.number_input("Age", float(df["Age"].min()), float(df["Age"].max()), med("Age", 25.0), 1.0, key="tpa")
-        pf = st.number_input("FIFA rating", float(df["FIFA rating"].min()), float(df["FIFA rating"].max()),
-                             med("FIFA rating", 75.0), .1, key="tpf")
-        pp = st.selectbox("Position", sorted(df["Position"].dropna().astype(str).unique()), key="tpp")
-        pi = st.selectbox("Injury", sorted(df["Injury"].dropna().astype(str).unique()), key="tpi")
-        pc = st.selectbox("Club", clubs, key="tpc")
-        ps = st.selectbox("Season", sorted(df["Season"].dropna().astype(str).unique()), key="tps")
-        pg = st.number_input("Avg goal difference before", value=med("Avg GD Before"), step=.1, key="tpg")
-        pr = st.number_input("Avg rating before", value=med("Avg Rating Before", 6.5), step=.1, key="tpr")
-        row = pd.DataFrame([{"Age": pa, "FIFA rating": pf, "Position": pp, "Injury": pi, "Team Name": pc,
-                             "Season": ps, "Avg GD Before": pg, "Avg Rating Before": pr}])
-        est = float(m["pipe"].predict(row)[0])
-        hist = df["Team Performance Drop"].dropna()
-        pctile = float((hist <= est).mean())
-        metric_row([("Predicted drop", f"{est:.2f}", "Goal difference"),
-                    ("Percentile", f"{pctile:.0%}", "Where this sits in the historical data"),
-                    ("Impact level", "High" if est > .75 else "Moderate" if est > .25 else "Low", "Same cutoffs as the Impact level filter")])
-    with right:
-        fi = pd.DataFrame({"Feature": m["names"], "Importance": m["imps"]}).nlargest(12, "Importance")
-        fi["Feature"] = fi["Feature"].str.replace(r"^(num__|cat__)", "", regex=True)
-        show(px.bar(fi.sort_values("Importance"), x="Importance", y="Feature", orientation="h",
-                    title="What the model relies on most"), 520)
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+from scipy.stats import pearsonr
+
+from data_prep import prepare
+
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import mean_absolute_error, r2_score
 
 
-    insight_box("Using the prediction responsibly", "Use the model to explore patterns in this dataset, not as a certain forecast. The test MAE describes typical prediction error in goal-difference units; a low or negative R² can mean the available features do not predict the outcome reliably.")
+try:
+    import statsmodels  
+    TREND = "ols"
+except ImportError:
+    TREND = None
+
+st.set_page_config(page_title="FootLens | Match Intelligence", page_icon="⚽", layout="wide", initial_sidebar_state="expanded")
+px.defaults.color_discrete_sequence = ["#38E58C", "#FF8A65", "#8DEBC0", "#C6F7DE", "#F4D35E", "#A4C9B8"]
+px.defaults.template = "plotly_dark"
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+:root { --bg:#0b1510; --panel:#14251b; --panel2:#1b3325; --lime:#39e58c; --orange:#ff8a65; --cream:#f2fff7; --muted:#a8c5b3; }
+html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
+.stApp { background: radial-gradient(ellipse at 15% 0%, #17452d 0%, #0b1510 45%, #08110c 100%); color:var(--cream); }
+.block-container { padding-top:1.7rem; padding-bottom:3rem; max-width:1440px; }
+h1,h2,h3 { font-family:'Space Grotesk',sans-serif !important; letter-spacing:-.035em; color:var(--cream); }
+h1 { font-size:2.55rem !important; font-weight:700 !important; }
+h2 { font-size:1.55rem !important; }
+p, label, .stCaption { color:var(--muted); }
+[data-testid="stSidebar"] { background:linear-gradient(180deg,#163222 0%,#0d1912 100%); border-right:1px solid #334236; }
+[data-testid="stSidebar"] h1,[data-testid="stSidebar"] h2,[data-testid="stSidebar"] h3 { color:var(--lime); }
+[data-testid="stMetric"] { background:linear-gradient(145deg,#1c3828,#122219); border:1px solid #344537; border-radius:16px; padding:16px 18px; box-shadow:0 8px 24px #00000020; }
+[data-testid="stMetricLabel"] { color:#a9b5a8 !important; font-size:.8rem; }
+[data-testid="stMetricValue"] { color:#f4f2e9 !important; font-family:'Space Grotesk',sans-serif; }
+.stButton > button, .stDownloadButton > button { background:var(--lime); color:#172016; border:0; border-radius:10px; font-weight:700; transition:all .18s ease; }
+.stButton > button:hover, .stDownloadButton > button:hover { background:#8bffc0; color:#111; transform:translateY(-1px); }
+.stSelectbox [data-baseweb="select"], .stMultiSelect [data-baseweb="select"], .stTextInput input, .stNumberInput input { background:#1b3325; border-color:#37684a; border-radius:10px; }
+div[data-testid="stPlotlyChart"] { background:transparent; border:0; border-radius:0; padding:0; margin:18px 0 28px 0; }
+[data-testid="stDataFrame"] { border:1px solid #344537; border-radius:12px; overflow:hidden; }
+hr { border-color:#28543a; }
+.fl-hero { background:linear-gradient(120deg,#164b30 0%,#153b27 58%,#19452d 100%); border:0; border-radius:22px; padding:30px 32px; margin:0 0 20px 0; position:relative; overflow:hidden; }
+.fl-hero:after { content:""; position:absolute; width:190px; height:190px; right:-55px; top:-70px; border:1px solid #8fffc055; border-radius:50%; box-shadow:0 0 0 18px #8fffc018, 0 0 0 38px #8fffc010; animation:fl-orbit 12s linear infinite; pointer-events:none; }
+@keyframes fl-orbit { from { transform:rotateX(62deg) rotateZ(0deg); } to { transform:rotateX(62deg) rotateZ(360deg); } }
+@media (prefers-reduced-motion: reduce) { .fl-hero:after { animation:none; } }
+.fl-kicker { color:var(--lime); text-transform:uppercase; letter-spacing:.16em; font-size:.72rem; font-weight:700; }
+.fl-title { font-family:'Space Grotesk',sans-serif; font-size:2.65rem; line-height:1.04; font-weight:700; color:#f4f2e9; margin:9px 0 12px; }
+.fl-copy { color:#bac7b8; max-width:680px; font-size:1rem; }
+.fl-mascot { min-height:180px; display:flex; align-items:center; justify-content:center; text-align:center; padding:4px; color:#39e58c; }
+.fl-mascot-frame { background:transparent; border:0; border-radius:0; padding:0; overflow:visible; box-shadow:none; }
+.fl-mascot-frame img { border-radius:0; box-shadow:none; }
+.fl-insight { border-left:4px solid #39e58c; background:linear-gradient(100deg,#17452d,#14251b); border-radius:0 14px 14px 0; padding:16px 18px; margin:18px 0 8px; }
+.fl-insight-title { color:#39e58c; text-transform:uppercase; font-size:.72rem; letter-spacing:.12em; font-weight:700; margin-bottom:6px; }
+.fl-small { font-size:.85rem; color:#a9b5a8; }
+button[data-baseweb="tab"] { color:#a9b5a8; }
+button[data-baseweb="tab"][aria-selected="true"] { color:#39e58c; }
+</style>
+""", unsafe_allow_html=True)
+
+BASE_DIR = Path(__file__).resolve().parent
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
-@page
-def data_page():
-    header("Data and methodology", "How the numbers are built, and a look at the underlying data.")
-    metric_row([("Raw records", f"{len(df):,}", "In the CSV"), ("Filtered", f"{len(data):,}", "Current view"),
-                ("Players", f"{df['Name'].nunique():,}", "Unique"), ("Clubs", f"{df['Team Name'].nunique():,}", "Unique")])
-    st.subheader("Missing values")
-    cols = ["Name", "Team Name", "Position", "Age", "FIFA rating", "Injury", "Date of Injury", "Date of return",
-            "Team Performance Drop", "Avg Rating Before", "Avg Rating After"]
-    dq = pd.DataFrame({"Field": [c for c in cols if c in data.columns],
-                       "Missing": [int(data[c].isna().sum()) for c in cols if c in data.columns]})
-    dq["Missing %"] = dq["Missing"] / max(len(data), 1)
-    st.dataframe(dq.style.format({"Missing %": "{:.1%}"}), use_container_width=True, hide_index=True)
-    st.subheader("How things are calculated")
-    st.markdown("""
-- **Injury duration** = return date - injury date, in days. Rows where the return date is before the injury date are treated as missing.
-- **Average GD before / during / after** = mean goal difference over the three matches in each window.
-- **Team performance drop** = average GD before - average GD during.
-- **Rating change** = average player rating after - average player rating before.
-- **Win rate** = wins / matches observed.
-- **Correlation** shows whether two things move together. It doesn't show cause and effect.
-- **Impact level** (high / moderate / low) is just a bucket of the performance drop. It says nothing about how serious the injury was medically.
-""")
-    st.subheader("Data preview")
-    show_cols = [c for c in cols if c in data.columns]
-    st.dataframe(data[show_cols].head(500), use_container_width=True, hide_index=True)
-    st.caption("First 500 rows only.")
-    st.download_button("Download filtered data (CSV)", data.to_csv(index=False).encode("utf-8"),
-                       "footlens_filtered_data.csv", "text/csv")
+# ---------------------------------------------------------------------------
+# Shared analysis helpers
+# ---------------------------------------------------------------------------
+def pct(value):
+    """Format a probability as a percentage, handling missing values safely."""
+    return f"{value:.1%}" if pd.notna(value) else "n/a"
 
 
-    insight_box("Data quality note", "Results depend on which fields are recorded. Missing dates or ratings reduce the usable sample for some charts, and the before/during/after windows cover only the three matches supplied for each period.")
+def result_columns(period):
+    """Return the three match-result columns for a before/during/after window."""
+    if period not in {"before_injury", "missed_match", "after_injury"}:
+        raise ValueError(f"Unsupported match period: {period}")
+    return [f"Match{i}_{period}_Result" for i in range(1, 4)]
 
 
-df = init()
-data = sidebar_filters(df)
-
-pages = [
-    st.Page(home, title="Home", default=True),
-    st.Page(rq1, title="Injury impact"),
-    st.Page(rq2, title="Team absence"),
-    st.Page(rq3, title="Player recovery"),
-    st.Page(rq4, title="Injury clusters"),
-    st.Page(rq5, title="Club impact"),
-    st.Page(rq6, title="FIFA rating"),
-    st.Page(rq7, title="Win probability"),
-    st.Page(rq8, title="Age and recovery"),
-    st.Page(tools, title="Tools"),
-    st.Page(data_page, title="Data"),
-]
-
-pg = st.navigation(pages, position="top")
-pg.run()
+def result_counts(frame, period):
+    """Count wins, draws and losses across the available matches in a period."""
+    cols = [c for c in result_columns(period) if c in frame.columns]
+    if not cols:
