@@ -8,6 +8,9 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+from scipy.stats import pearsonr
+
+from data_prep import prepare
 
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestRegressor
@@ -72,104 +75,16 @@ MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 
 @st.cache_data
 def load_data():
-    p = BASE_DIR / "player_injuries_impact.csv"
+    p = BASE_DIR / "data" / "player_injuries_impact.csv"
     if not p.exists():
         return None
     return pd.read_csv(p)
 
 
-def rating_num(s):
-    return pd.to_numeric(s.astype(str).str.extract(r"([-+]?\d*\.?\d+)")[0], errors="coerce")
-
-
-def row_mean(data, cols):
-    cols = [c for c in cols if c in data.columns]
-    if not cols:
-        return pd.Series(np.nan, index=data.index)
-    return data[cols].apply(pd.to_numeric, errors="coerce").mean(axis=1)
-
-
-def result_counts(data, prefix):
-    cols = [f"Match{i}_{prefix}_Result" for i in range(1, 4) if f"Match{i}_{prefix}_Result" in data.columns]
-    if not cols:
-        return {"W": 0, "D": 0, "L": 0}
-    vals = data[cols].stack().astype(str).str.upper().str.strip()
-    vals = vals.replace({"WIN": "W", "DRAW": "D", "LOSS": "L", "LOSE": "L"})
-    return {x: int((vals == x).sum()) for x in ["W", "D", "L"]}
-
-
-def win_prob(data, prefix):
-    c = result_counts(data, prefix)
-    n = sum(c.values())
-    return c["W"] / n if n else np.nan
-
-
-def clean_plot(data, cols):
-    z = data.copy()
-    for c in cols:
-        if c in z.columns:
-            z[c] = pd.to_numeric(z[c], errors="coerce")
-    return z.dropna(subset=[c for c in cols if c in z.columns])
-
-
-def corr(data, x, y):
-    z = clean_plot(data, [x, y])
-    return z[x].corr(z[y]) if len(z) >= 3 else np.nan
-
-
-def pct(x):
-    return f"{x:.1%}" if pd.notna(x) else "n/a"
-
-
-def prepare(df):
-    """Clean the raw CSV and add the derived columns used across the app."""
-    df = df.copy()
-    df.columns = df.columns.str.strip()
-
-    # tidy text columns; treat blanks and the string "nan" as missing
-    for c in df.columns:
-        if pd.api.types.is_object_dtype(df[c]) or pd.api.types.is_string_dtype(df[c]):
-            s = df[c].astype(str).str.strip()
-            df[c] = s.where(~s.str.lower().isin(["nan", "none", ""]), np.nan)
-
-    for c in ["Age", "FIFA rating", "GD"]:
-        if c in df.columns:
-            df[c] = pd.to_numeric(df[c], errors="coerce")
-    for c in ["Date of Injury", "Date of return"]:
-        if c in df.columns:
-            df[c] = pd.to_datetime(df[c], errors="coerce")
-    for c in df.columns:
-        if "Player_rating" in c:
-            df[c] = rating_num(df[c])
-
-    bg = [f"Match{i}_before_injury_GD" for i in range(1, 4)]
-    dg = [f"Match{i}_missed_match_GD" for i in range(1, 4)]
-    ag = [f"Match{i}_after_injury_GD" for i in range(1, 4)]
-    br = [f"Match{i}_before_injury_Player_rating" for i in range(1, 4)]
-    ar = [f"Match{i}_after_injury_Player_rating" for i in range(1, 4)]
-
-    df["Injury Duration"] = (df["Date of return"] - df["Date of Injury"]).dt.days
-    # a return date before the injury date is a data entry error, so treat it as missing
-    df.loc[df["Injury Duration"] < 0, "Injury Duration"] = np.nan
-
-    df["Avg GD Before"] = row_mean(df, bg)
-    df["Avg GD During"] = row_mean(df, dg)
-    df["Avg GD After"] = row_mean(df, ag)
-    df["Team Performance Drop"] = df["Avg GD Before"] - df["Avg GD During"]
-    df["Avg Rating Before"] = row_mean(df, br)
-    df["Avg Rating After"] = row_mean(df, ar)
-    df["Rating Change"] = df["Avg Rating After"] - df["Avg Rating Before"]
-    df["Injury Month"] = df["Date of Injury"].dt.month_name()
-    df["Month Number"] = df["Date of Injury"].dt.month
-    df["Impact Level"] = df["Team Performance Drop"].apply(
-        lambda x: "Unknown" if pd.isna(x) else "High" if x > .75 else "Moderate" if x > .25 else "Low")
-    return df
-
-
 def init():
     raw = load_data()
     if raw is None:
-        st.error("player_injuries_impact.csv is missing. Put it in the same folder as app.py.")
+        st.error("data/player_injuries_impact.csv is missing. Check the repository data folder.")
         st.stop()
     return prepare(raw)
 
@@ -251,6 +166,15 @@ def show(fig, height=420):
     )
     
     st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False, "responsive": True})
+    # Show the number of plotted observations beneath each chart.
+    plotted_n = sum(
+        len(trace.x) if trace.x is not None else
+        len(trace.y) if trace.y is not None else
+        len(trace.z) if trace.z is not None else 0
+        for trace in fig.data
+    )
+    if plotted_n:
+        st.caption(f"Displayed data points (n) = {plotted_n:,}")
 
 def insight_box(title, body):
     st.markdown(
@@ -461,6 +385,12 @@ def rq3():
                      title="Biggest rating improvements")
         fig.update_traces(texttemplate="%{text:+.2f}", textposition="outside")
         show(fig)
+        st.subheader("Sortable comeback leaderboard")
+        st.dataframe(
+            s[["Name", "Team Name", "Age", "Position", "Before", "After", "Change"]]
+              .sort_values("Change", ascending=False),
+            use_container_width=True, hide_index=True
+        )
     with right:
         st.subheader("Look up a player")
         chosen = st.selectbox("Player", sorted(s["Name"].unique()), label_visibility="collapsed")
@@ -563,14 +493,15 @@ def rq6():
     if len(z) < 3:
         st.info("Not enough valid numeric records.")
         return
-    r = corr(z, "FIFA rating", "Team Performance Drop")
+    r, p_value = pearsonr(z["FIFA rating"], z["Team Performance Drop"])
     strength = "Strong" if abs(r) >= .7 else "Moderate" if abs(r) >= .4 else "Weak"
     metric_row([("Correlation (r)", f"{r:.2f}", "Linear relationship, -1 to 1"),
                 ("Records", f"{len(z):,}", "Rows with both values"),
-                ("Strength", strength, "Based on |r|")])
+                ("Strength", strength, "Based on |r|"),
+                ("p-value", f"{p_value:.4g}", "Pearson correlation test")])
     st.write("Correlation only tells us the two move together in this dataset. It doesn't show that a higher rating causes a bigger drop.")
     show(px.scatter(z, x="FIFA rating", y="Team Performance Drop", trendline=TREND, opacity=.65,
-                    title=f"FIFA rating vs. team drop (r = {r:.2f})"))
+                    title=f"FIFA rating vs. team drop (r = {r:.2f}, p = {p_value:.3g})"))
     z["Rating band"] = pd.cut(z["FIFA rating"], bins=4)
     bins = z.groupby("Rating band", observed=True)["Team Performance Drop"].mean().reset_index()
     bins["Rating band"] = bins["Rating band"].astype(str)
@@ -581,7 +512,7 @@ def rq6():
 
 
     direction = "positive" if r > 0 else "negative" if r < 0 else "near zero"
-    insight_box("Correlation takeaway", f"The relationship is <b>{strength.lower()} and {direction}</b> (r = {r:.2f}). FIFA rating alone explains only part of the variation, and correlation does not establish causation.")
+    insight_box("Correlation takeaway", f"The relationship is <b>{strength.lower()} and {direction}</b> (r = {r:.2f}, p = {p_value:.4g}). FIFA rating alone explains only part of the variation, and correlation does not establish causation.")
 
 
 @page
@@ -621,13 +552,14 @@ def rq8():
     if len(z) < 3:
         st.info("Not enough valid age/recovery pairs.")
         return
-    r = corr(z, "Age", "Rating Change")
+    r, p_value = pearsonr(z["Age"], z["Rating Change"])
     strength = "Strong" if abs(r) >= .7 else "Moderate" if abs(r) >= .4 else "Weak"
     metric_row([("Correlation (r)", f"{r:.2f}", "Age vs. rating change"),
                 ("Records", f"{len(z):,}", "Rows with both values"),
-                ("Strength", strength, "Based on |r|")])
+                ("Strength", strength, "Based on |r|"),
+                ("p-value", f"{p_value:.4g}", "Pearson correlation test")])
     show(px.scatter(z, x="Age", y="Rating Change", trendline=TREND, opacity=.65,
-                    title=f"Age vs. rating change after injury (r = {r:.2f})"))
+                    title=f"Age vs. rating change after injury (r = {r:.2f}, p = {p_value:.3g})"))
     z["Age band"] = pd.cut(z["Age"], bins=[0, 20, 23, 26, 30, 100], labels=["20 and under", "21-23", "24-26", "27-30", "31+"])
     ageband = z.groupby("Age band", observed=True)["Rating Change"].mean().reset_index()
     fig = px.bar(ageband, x="Age band", y="Rating Change", text="Rating Change", title="Average rating change by age group")

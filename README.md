@@ -6,7 +6,7 @@ An interactive Streamlit dashboard that explores how player injuries relate to t
 
 > **Live app:** https://1000405footlens.streamlit.app/
 
-> **Screenshots Link:** https://drive.google.com/drive/folders/1Csk7eZM8xro9LvjypNOTLZiVp06B_j4R?usp=sharing 
+> **Screenshots folder:** `screenshots/` (add the six verified application screenshots before submission). 
 
 ---
 
@@ -20,14 +20,12 @@ An interactive Streamlit dashboard that explores how player injuries relate to t
 6. [Dashboard features](#6-dashboard-features)
 7. [Prediction model](#7-prediction-model)
 8. [Key findings](#8-key-findings)
-9. [Screenshots](#9-screenshots)
+9. [Screenshots and storyboard](#9-screenshots-and-storyboard)
 10. [Project structure](#10-project-structure)
 11. [Integration details (tech stack)](#11-integration-details-tech-stack)
-12. [Run locally](#12-run-locally)
-13. [Deployment instructions (Streamlit Cloud)](#13-deployment-instructions-streamlit-cloud)
-14. [Limitations and responsible interpretation](#14-limitations-and-responsible-interpretation)
-15. [Possible improvements](#15-possible-improvements)
-16. [Submission details](#16-author-and-submission-details)
+12. [Deployment instructions (Streamlit Cloud)](#12-deployment-instructions-streamlit-cloud)
+13. [Possible improvements](#13-possible-improvements)
+14. [Submission details](#14-submission-details)
 
 ---
 
@@ -45,6 +43,15 @@ The app:
 
 **Important:** all results are *associations in observed matches*, not proof of cause and effect.
 
+### Background
+
+Player injuries matter in football because an unavailable player can reduce squad options, alter team selection and affect match availability. Research on professional football has reported associations between lower injury burden, higher player availability and stronger team performance; this makes injury patterns worth analysing alongside match outcomes.
+
+**Further reading**
+- Hägglund et al., *Injuries affect team performance negatively in professional football: an 11-year follow-up of the UEFA Champions League injury study* ([British Journal of Sports Medicine](https://bjsm.bmj.com/content/47/12/738)).
+- *The Football Association Injury and Illness Surveillance Programme: The Incidence, Burden, and Severity of Injuries in English Men's Domestic Football* ([PubMed](https://pubmed.ncbi.nlm.nih.gov/42828474/)).
+- *Epidemiology of injuries in professional football: a systematic review and meta-analysis* ([PubMed Central](https://pmc.ncbi.nlm.nih.gov/articles/PMC9929604/)).
+
 ## 2. Research questions
 
 Each question is a page in the app and is tied to a measurable variable.
@@ -60,9 +67,22 @@ Each question is a page in the app and is tied to a measurable variable.
 | 7 | How does win probability change when a player is absent? | Wins ÷ matches in each window |
 | 8 | To what extent is age associated with post-recovery performance change? | Pearson correlation and age-band averages |
 
+### Research-question findings (current full dataset)
+
+| Research question | One-line finding |
+|---|---|
+| RQ1 — Injury type and team drop | `quarantine` has the highest mean drop (4.17), but this is based on only 2 records; interpret cautiously. |
+| RQ2 — Team results during absence | Recorded results: before injury 673 wins, 371 draws, 601 losses; during absence 583 wins, 375 draws, 550 losses. |
+| RQ3 — Player recovery | Across 202 player-and-club groups with before/after ratings, the mean rating change is approximately −0.01 points. |
+| RQ4 — Injury clustering | December has the highest recorded injury count (84). |
+| RQ5 — Club impact | Brentford has the highest mean team performance drop (0.62; n = 31). |
+| RQ6 — FIFA rating | Very weak positive correlation with team drop (r = 0.034, p = 0.401; n = 611); not statistically significant at 0.05. |
+| RQ7 — Win probability | Pooled win rates are 40.9% before, 38.7% during absence and 42.6% after return (descriptive comparison). |
+| RQ8 — Age and recovery | Very weak positive correlation (r = 0.045, p = 0.318; n = 503); not statistically significant at 0.05. |
+
 ## 3. Dataset
 
-- **File:** `player_injuries_impact.csv`
+- **File:** `data/player_injuries_impact.csv`
 - **Size:** 656 rows × 42 columns (53 columns after feature engineering)
 - **Coverage:** 224 unique players, 8 clubs, 5 seasons, 12 positions, injury dates from April 2019 to September 2024
 
@@ -84,11 +104,11 @@ Each question is a page in the app and is tied to a measurable variable.
 - 4,782 cells contain the text `N.A.`; these are treated as missing.
 - `Date of Injury` is missing for 83 rows (82 of them are Tottenham) and `Date of return` for 87 rows.
 - 2 rows have a return date earlier than the injury date; their duration is set to missing.
-- The injury column has 139 raw labels (103 when lower-cased) because of case variants such as "Hamstring injury" (72 records) and "hamstring injury" (23 records).
+- The raw injury column contains case variants. `data_prep.py` now trims and lowercases injury labels; after standardisation there are **103 distinct labels**, and `hamstring injury` is counted as **95 records** (72 + 23).
 
 ## 4. Data preprocessing and feature engineering
 
-All cleaning happens in the `prepare()` function of `app.py`:
+All cleaning happens in `prepare()` inside `data_prep.py`, imported by `app.py`:
 
 1. Strip whitespace from column names and text values; treat blanks, `"nan"` and `"none"` as missing.
 2. Convert `Age`, `FIFA rating` and `GD` to numbers (invalid values become `NaN`).
@@ -159,30 +179,46 @@ The **Tools** page trains a scikit-learn pipeline when it is opened:
 All values were recalculated from the CSV using the app's own functions.
 
 - **Win rate:** 40.9% before injury (1,645 matches), 38.7% while absent (1,508) and 42.6% after return (1,442). Exact differences: **−2.25 percentage points** (before → absent) and **+3.99 percentage points** (absent → after).
-- **Most common injury label:** "Hamstring injury" with 72 records (95 if the lowercase variant is added).
+- **Most common standardised injury label:** `hamstring injury` with **95 records**.
 - **Most represented club:** Newcastle with 120 records.
 - **Timing:** December is the busiest month (84 of the 573 dated injuries).
 - **Clubs:** Brentford (0.62) and Burnley (0.53) have the largest average drops; the other clubs are near zero. Group sizes differ widely.
-- **Correlations are weak:** FIFA rating vs. drop r ≈ 0.03 (n = 611); age vs. rating change r ≈ 0.04 (n = 503).
-- **Recovery:** 47% of players with ratings on both sides of the injury had a higher average rating after returning (202 players); the mean change is about −0.01 rating points.
+- **Correlations are weak and not statistically significant at the 0.05 level:** FIFA rating vs. drop, r = 0.034, p = 0.401 (n = 611); age vs. rating change, r = 0.045, p = 0.318 (n = 503).
+- **Recovery:** 47.0% of the 202 player-and-club groups with ratings on both sides of the injury had a higher average rating after returning; the mean change is about −0.01 rating points.
 
-## 9. Screenshots
+## 9. Screenshots and storyboard
 
-Link: https://drive.google.com/drive/folders/1Csk7eZM8xro9LvjypNOTLZiVp06B_j4R?usp=sharing 
+Add at least six genuine screenshots captured from the working application to `screenshots/`, then embed them directly in this section. The uploaded project archive did not contain screenshot image files, so no screenshots have been fabricated.
+
+**Storyboard:** The teacher requested the original storyboard in `docs/` and a short explanation here. The supplied ZIP did not include a storyboard file. Add the actual storyboard as `docs/storyboard.pdf` (or its original image/PDF format), then link it here. The storyboard should show the user's journey through the dashboard—from opening the Home page and applying filters to exploring the research-question pages and using the analysis tools. This description is a guide for the README and is not a substitute for the original storyboard.
+
+```markdown
+![Home page](screenshots/home.png)
+![Injury impact page](screenshots/injury-impact.png)
+![Team absence page](screenshots/team-absence.png)
+![Player recovery page](screenshots/player-recovery.png)
+![FIFA rating page](screenshots/fifa-rating.png)
+![Age and recovery page](screenshots/age-recovery.png)
+``` 
 
 ## 10. Project structure
 
 ```
 .
-├── app.py                      # Streamlit application (data prep, filters, pages, model)
-├── player_injuries_impact.csv  # Dataset (must sit next to app.py)
-├── requirements.txt            # Python dependencies
-├── mascot.png                  # Image shown on the Home page
-├── screenshots/                # Screenshots of the deployed app
+├── app.py                      # Streamlit application, navigation, charts and model
+├── data_prep.py                # Data cleaning and feature engineering
+├── data/
+│   └── player_injuries_impact.csv
+├── docs/
+│   └── FootLens_Documentation.pptx
+├── assets/
+│   └── mascot.png
+├── screenshots/                # Add verified app screenshots here
+├── requirements.txt
 └── README.md
 ```
 
-`app.py` is a single file. Main building blocks: `load_data()` (cached CSV load), `prepare()` (cleaning and feature engineering), `sidebar_filters()` / `apply_filters()` (filtering), one function per page (`home`, `rq1` … `rq8`, `tools`, `data_page`) and `fit_model()` (Random Forest pipeline).
+`app.py` contains the Streamlit interface and imports data cleaning from `data_prep.py`. Main building blocks: `load_data()` (cached CSV load), `prepare()` (cleaning and feature engineering), `sidebar_filters()` / `apply_filters()` (filtering), one function per page (`home`, `rq1` … `rq8`, `tools`, `data_page`) and `fit_model()` (Random Forest pipeline).
 
 ## 11. Integration details (tech stack)
 
@@ -193,10 +229,10 @@ Link: https://drive.google.com/drive/folders/1Csk7eZM8xro9LvjypNOTLZiVp06B_j4R?u
 | pandas (≥ 2.2) | Loading, cleaning, `groupby`/`agg`, pivoting |
 | NumPy (≥ 1.26) | Numeric operations and missing values |
 | Plotly Express (≥ 5.24) | Interactive charts (bar, line, scatter, box, histogram, heatmap) |
-| statsmodels (≥ 0.14) | OLS trendlines on scatter plots |
+| statsmodels (≥ 0.14) | OLS trendlines on scatter plots |\n| SciPy | Pearson correlation p-values |
 | scikit-learn | Random Forest pipeline, imputation, one-hot encoding, MAE and R² |
 
-**Data flow:** CSV → `load_data()` → `prepare()` → sidebar filters → page functions → Plotly charts. The Tools page trains the model on the full prepared dataset.
+**Data flow:** CSV (`data/`) → `load_data()` → `data_prep.prepare()` → sidebar filters → page functions → Plotly charts. The Tools page trains the model on the full prepared dataset.
 
 `requirements.txt` must list every package the app imports, including scikit-learn:
 
@@ -213,7 +249,7 @@ scikit-learn>=1.4
 
 ## 12. Deployment instructions (Streamlit Cloud)
 
-1. Push `app.py`, `requirements.txt`, `player_injuries_impact.csv`, `mascot.png` and `README.md` to a public GitHub repository (name it as your course instructions require, for example `IADAI102(Student_id)-studentname`).
+1. Push `app.py`, `data_prep.py`, `requirements.txt`, `data/player_injuries_impact.csv`, `assets/mascot.png` and `README.md` to a public GitHub repository ( for example `IADAI102(Student_id)-studentname`).
 2. Give repository access to `ai.assignments@wacpinternational.org` if your submission checklist requires it.
 3. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
 4. Click **Deploy an app** (or **New app**).
@@ -224,10 +260,10 @@ scikit-learn>=1.4
 
 ## 13. Possible improvements
 
-- Normalise injury labels (for example, lower-case them) before counting.
+- Add a minimum-records threshold to injury-type rankings so very small groups do not dominate the ranking.
 - Add a minimum-records filter to the injury-impact ranking and show the sample size on every chart.
 - Add a per-player before/during/after timeline and an age vs. performance-drop scatter plot.
-- Show the comeback leaderboard as a sortable table.
+- Add automated tests, accessibility checks and user testing with real analysts.
 - Cross-validate the model and test variants that exclude `Avg GD Before`.
 - Add automated tests, accessibility checks and user testing with real analysts.
 
