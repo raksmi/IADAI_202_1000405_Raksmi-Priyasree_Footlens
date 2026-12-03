@@ -6,7 +6,7 @@ An interactive Streamlit dashboard that explores how player injuries relate to t
 
 > **Live app:** https://1000405footlens.streamlit.app/
 
-> **Screenshots folder:** `screenshots/` (add the six verified application screenshots before submission). 
+> **Screenshots folder:** https://drive.google.com/drive/folders/1Csk7eZM8xro9LvjypNOTLZiVp06B_j4R?usp=sharing
 
 ---
 
