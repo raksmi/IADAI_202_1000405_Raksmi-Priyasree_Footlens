@@ -192,28 +192,19 @@ Add at least six genuine screenshots captured from the working application to `s
 
 **Storyboard:** The teacher requested the original storyboard in `docs/` and a short explanation here. The supplied ZIP did not include a storyboard file. Add the actual storyboard as `docs/storyboard.pdf` (or its original image/PDF format), then link it here. The storyboard should show the user's journey through the dashboard—from opening the Home page and applying filters to exploring the research-question pages and using the analysis tools. This description is a guide for the README and is not a substitute for the original storyboard.
 
-```markdown
-![Home page](screenshots/home.png)
-![Injury impact page](screenshots/injury-impact.png)
-![Team absence page](screenshots/team-absence.png)
-![Player recovery page](screenshots/player-recovery.png)
-![FIFA rating page](screenshots/fifa-rating.png)
-![Age and recovery page](screenshots/age-recovery.png)
-``` 
 
 ## 10. Project structure
 
 ```
 .
-├── app.py                      # Streamlit application, navigation, charts and model
-├── data_prep.py                # Data cleaning and feature engineering
+├── app.py                      
+├── data_prep.py              
 ├── data/
 │   └── player_injuries_impact.csv
 ├── docs/
 │   └── FootLens_Documentation.pptx
 ├── assets/
 │   └── mascot.png
-├── screenshots/                # Add verified app screenshots here
 ├── requirements.txt
 └── README.md
 ```
@@ -234,7 +225,7 @@ Add at least six genuine screenshots captured from the working application to `s
 
 **Data flow:** CSV (`data/`) → `load_data()` → `data_prep.prepare()` → sidebar filters → page functions → Plotly charts. The Tools page trains the model on the full prepared dataset.
 
-`requirements.txt` must list every package the app imports, including scikit-learn:
+`requirements.txt` :
 
 ```
 streamlit>=1.40
@@ -260,12 +251,12 @@ scikit-learn>=1.4
 
 ## 13. Possible improvements
 
-- Add a minimum-records threshold to injury-type rankings so very small groups do not dominate the ranking.
-- Add a minimum-records filter to the injury-impact ranking and show the sample size on every chart.
-- Add a per-player before/during/after timeline and an age vs. performance-drop scatter plot.
+- A minimum-records threshold to injury-type rankings so very small groups do not dominate the ranking.
+- A minimum-records filter to the injury-impact ranking and show the sample size on every chart.
+- A per-player before/during/after timeline and an age vs. performance-drop scatter plot.
 - Add automated tests, accessibility checks and user testing with real analysts.
 - Cross-validate the model and test variants that exclude `Avg GD Before`.
-- Add automated tests, accessibility checks and user testing with real analysts.
+- Automated tests, accessibility checks and user testing with real analysts.
 
 ## 14. Submission details
 
